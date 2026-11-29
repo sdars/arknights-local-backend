@@ -26,6 +26,31 @@ def _building(call_obj):
     return ensure_dict(call_obj.user, "building")
 
 
+def _recent_visitor_rows(call_obj) -> list[dict]:
+    building = _building(call_obj)
+    raw = building.get("recentVisitors")
+    if not isinstance(raw, list):
+        raw = building.get("visitors")
+    if not isinstance(raw, list):
+        return []
+    rows = []
+    for entry in raw:
+        if not isinstance(entry, dict) or not entry.get("uid"):
+            continue
+        rows.append(
+            {
+                "uid": str(entry.get("uid")),
+                "nickName": str(entry.get("nickName") or "博士"),
+                "nickNumber": str(entry.get("nickNumber") or "0"),
+                "secretary": str(entry.get("secretary") or ""),
+                "secretarySkinId": str(entry.get("secretarySkinId") or ""),
+                "level": as_int(entry.get("level"), 1),
+                "ts": as_int(entry.get("ts"), 0),
+            }
+        )
+    return rows
+
+
 def _room(call_obj, slot_id: str):
     building = _building(call_obj)
     slots = ensure_dict(building, "roomSlots")
@@ -54,7 +79,11 @@ async def building_add_preset_queue(request: Request):
     queue = ensure_list(room, "presetQueue")
     raw = first_value(call_obj.body, "queue", "presets", default=[])
     if isinstance(raw, list):
-        queue.extend(raw)
+        if raw:
+            queue.extend(raw)
+        else:
+            current = [as_int(value, -1) for value in ensure_list(slot, "charInstIds") if as_int(value, -1) > 0]
+            queue.append({"chars": current})
     else:
         queue.append(raw)
     return finish(call_obj, "building")
@@ -110,7 +139,9 @@ async def building_use_preset_queue(request: Request):
     if not (0 <= index < len(queue)):
         return fail("preset queue not found")
     selected = as_dict(queue[index])
-    char_ids = selected.get("chars") or selected.get("charInstIds") or []
+    char_ids = selected.get("chars") or selected.get("charInstIds") or selected.get("queue") or []
+    if not char_ids and isinstance(queue[index], list):
+        char_ids = queue[index]
     if isinstance(char_ids, list):
         slot["charInstIds"] = [as_int(value, -1) for value in char_ids]
     return finish(call_obj, "building")
@@ -183,3 +214,38 @@ async def building_get_clue_friend_list(request: Request):
         "starFriendList": [],
         "playerDataDelta": {"deleted": {}, "modified": {"building": _building(call_obj), "social": call_obj.user.get("social", {})}},
     }
+
+
+@router.post("/building/getRecentVisitors")
+async def building_get_recent_visitors(request: Request):
+    call_obj = await call(request)
+    if not call_obj:
+        return auth_error()
+    return {"visitors": _recent_visitor_rows(call_obj)}
+
+
+@router.post("/building/getInfoShareVisitorsNum")
+async def building_get_info_share_visitors_num(request: Request):
+    call_obj = await call(request)
+    if not call_obj:
+        return auth_error()
+    building = _building(call_obj)
+    meeting = building.get("meeting")
+    info_share = meeting.get("infoShare") if isinstance(meeting, dict) else None
+    if info_share is None:
+        for node in (ensure_dict(ensure_dict(building, "rooms"), "MEETING")).values():
+            if isinstance(node, dict) and isinstance(node.get("infoShare"), dict):
+                info_share = node.get("infoShare")
+                break
+    start = 0
+    if isinstance(info_share, dict):
+        start = as_int(info_share.get("ts"), 0)
+        if start > 0:
+            start -= 86400
+    rows = _recent_visitor_rows(call_obj)
+    num = len({
+        str(row.get("uid"))
+        for row in rows
+        if not start or as_int(row.get("ts"), 0) >= start
+    })
+    return {"num": num}

@@ -16,6 +16,7 @@ from .routers import (
     features_activity,
     features_autochess,
     features_building,
+    features_building_ops,
     features_campaign,
     features_deep_sea,
     features_depot,
@@ -175,6 +176,7 @@ app.include_router(game.router)
 app.include_router(legacy.router)
 app.include_router(features_misc.router)
 app.include_router(features_building.router)
+app.include_router(features_building_ops.router)
 app.include_router(features_depot.router)
 app.include_router(features_world.router)
 app.include_router(features_campaign.router)
