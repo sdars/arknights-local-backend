@@ -9,7 +9,13 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ..config import BATTLE_START_TEMPLATE
 from ..db import connect, now_ts
-from ..services import account_by_token, player_data, save_player, touch_login
+from ..services import (
+    account_by_token,
+    next_building_reset_ts,
+    player_data,
+    save_player,
+    touch_login,
+)
 from ..shop_fixtures import shop_response, skin_good_list as load_skin_goods
 from .. import (
     battles,
@@ -2466,33 +2472,59 @@ async def char_build_sell_char(request: Request):
 
 @router.post("/building/sync")
 async def building_sync(request: Request):
-    """Answer the client's periodic building heartbeat with a real timestamp.
+    """Answer the client's periodic building heartbeat.
 
-    The generic fallback returned only an empty result.  BuildingSyncResponse
-    has a required ``ts`` field and the client retries about once per second
-    when it is missing, flooding the UI thread (and making buttons such as the
-    character-level upgrade button feel unresponsive).
+    ``BuildingSyncResponse.ts`` is fed to ``DateTimeUtil.SyncTime`` and
+    ``event.building`` is the deadline for the 04:00 daily base reset.  When
+    that deadline is stale the client re-arms its building countdown with a
+    value in the past and re-sends ``/building/sync`` on every round-trip
+    (~400 ms).  That storm keeps the building ``UISender`` service busy, so
+    user-initiated calls such as ``assignChar``/``clearChars`` are dropped by
+    ``UISender.SendRequest`` and the confirm button looks dead.  Heal the
+    deadline on read so the timer lands in the future, then emit the delta
+    relative to the last delivered snapshot.
     """
     account = auth(request)
     if not account:
         return {"result": 2, "error": "invalid token"}
     user = player_data(account)
-    building = user.get("building") or {}
-    modified = {}
-    building_delta = {
-        key: building.get(key)
-        for key in ("rooms", "roomSlots", "status", "chars", "assist")
-        if key in building
-    }
-    if building_delta:
-        modified["building"] = building_delta
-    event = user.get("event") or {}
-    if isinstance(event, dict) and event.get("building") is not None:
-        modified["event"] = {"building": event.get("building")}
+    now = now_ts()
+    event = user.get("event")
+    if not isinstance(event, dict):
+        event = {}
+        user["event"] = event
+    reset_ts = event.get("building")
+    healed = not isinstance(reset_ts, (int, float)) or int(reset_ts) <= now
+    if healed:
+        event["building"] = next_building_reset_ts(now)
+        logger.info(
+            "building daily reset cursor advanced uid=%s stale=%r next=%s",
+            account["uid"],
+            reset_ts,
+            event["building"],
+        )
+    previous = player_sync.load_snapshot(account["id"])
+    baseline = previous if isinstance(previous, dict) else copy.deepcopy(user)
+    delta = player_delta.compute_delta(
+        {
+            "building": baseline.get("building"),
+            "event": {"building": (baseline.get("event") or {}).get("building")},
+        },
+        {
+            "building": user.get("building"),
+            "event": {"building": event.get("building")},
+        },
+    )
+    if healed:
+        delta.setdefault("modified", {}).setdefault("event", {})["building"] = event["building"]
+        save_player(account, user)
+    else:
+        with connect() as conn:
+            player_sync.store_snapshot(conn, account["id"], user)
     return {
         "result": 0,
-        "ts": now_ts(),
-        "playerDataDelta": {"deleted": {}, "modified": modified},
+        "ts": now,
+        "playerDataDelta": delta,
     }
 
 

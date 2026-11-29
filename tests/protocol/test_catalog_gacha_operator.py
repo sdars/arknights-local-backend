@@ -2,6 +2,7 @@ import json
 import os
 import random
 import sqlite3
+import time
 from pathlib import Path
 
 
@@ -233,9 +234,38 @@ def test_building_sync_returns_timestamp_and_building_delta(client, login):
     ).json()
     assert response["result"] == 0
     assert isinstance(response["ts"], int) and response["ts"] > 0
-    building = response["playerDataDelta"]["modified"]["building"]
-    assert set(building) == {"rooms", "roomSlots", "status", "chars", "assist"}
-    assert building["rooms"]
+    delta = response["playerDataDelta"]
+    assert set(delta) == {"modified", "deleted"}
+    assert isinstance(delta["modified"], dict)
+    assert isinstance(delta["deleted"], dict)
+
+
+def test_building_sync_heals_stale_daily_reset(client, login, test_account):
+    """A past event.building makes the client poll /building/sync in a loop."""
+    uid = test_account["uid"]
+    user = load_user(uid)
+    user.setdefault("event", {})["building"] = 1700000000
+    save_user(uid, user)
+
+    before = int(time.time())
+    first = client.post(
+        f"{client.base_url}/building/sync",
+        headers=login["headers"],
+        json={},
+        timeout=20,
+    ).json()
+    assert first["result"] == 0
+    healed = first["playerDataDelta"]["modified"]["event"]["building"]
+    assert healed > before
+    assert load_user(uid)["event"]["building"] == healed
+
+    second = client.post(
+        f"{client.base_url}/building/sync",
+        headers=login["headers"],
+        json={},
+        timeout=20,
+    ).json()
+    assert second["playerDataDelta"]["modified"] == {}
 
 
 def test_shop_purchase_limit_returns_remaining_and_persists(client, login, test_account):

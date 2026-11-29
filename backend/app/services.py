@@ -25,6 +25,23 @@ def next_uid(conn):
     return 10000000 if not row or not row["m"] else int(row["m"]) + 1
 
 
+def next_building_reset_ts(ts=None):
+    """Return the next 04:00 daily building reset timestamp.
+
+    ``event.building`` is the deadline the client compares against when it
+    decides whether the daily base reset is due.  A timestamp in the past puts
+    the building UI into a hot retry loop (``/building/sync`` every ~400 ms),
+    which keeps the building service busy and makes assign/clear buttons look
+    dead.  Always hand the client a deadline in the future.
+    """
+    local = time.localtime(now_ts() if ts is None else int(ts))
+    return int(
+        time.mktime(
+            (local.tm_year, local.tm_mon, local.tm_mday + 1, 4, 0, 0, 0, 0, -1)
+        )
+    )
+
+
 def create_account(phone, token=None, nickname="博士"):
     token = token or new_token("lab_")
     with connect() as conn:
@@ -45,6 +62,7 @@ def create_account(phone, token=None, nickname="博士"):
         status["lastRefreshTs"] = ts
         status["serverName"] = SERVER_NAME
         user["localPlatform"] = "android"
+        user.setdefault("event", {})["building"] = next_building_reset_ts(ts)
         conn.execute(
             "INSERT INTO accounts(uid,phone,token,nickname,created_at,user_json,platform) VALUES(?,?,?,?,?,?,?)",
             (uid, phone, token, nickname, ts, json.dumps(user, ensure_ascii=False, separators=(",", ":")), "android"),
