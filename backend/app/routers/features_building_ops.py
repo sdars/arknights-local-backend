@@ -874,6 +874,15 @@ async def building_change_manufacture_solution(request: Request):
     if count <= 0:
         count = max(1, as_int(node.get("capacity"), 24))
     node.update({"formulaId": formula_id, "remainSolutionCnt": count, "state": 1, "lastUpdateTime": now_ts()})
+    buff = node.get("buff")
+    if not isinstance(buff, dict):
+        buff = {}
+        node["buff"] = buff
+    # ``buff.speed`` is a bonus, not an absolute rate: -1 means -100% and the
+    # client renders the line as 制造暂停中 with a 00:00:00 countdown even
+    # though the plan was accepted.  Keep the neutral 0 bonus for a fresh
+    # plan; operator skills layer their own bonus on top.
+    buff["speed"] = 0.0
     call_obj.touch("building")
     call_obj.extra["change"] = True
     return finish(call_obj, "building")

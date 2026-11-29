@@ -268,6 +268,32 @@ def test_building_sync_heals_stale_daily_reset(client, login, test_account):
     assert second["playerDataDelta"]["modified"] == {}
 
 
+def test_manufacture_plan_uses_neutral_speed_bonus(client, login, test_account):
+    """buff.speed is a bonus: -1 renders the line as paused forever."""
+    uid = test_account["uid"]
+    user = load_user(uid)
+    slot_id = "slot_test_mfg"
+    user["building"]["roomSlots"][slot_id] = {
+        "level": 1,
+        "state": 2,
+        "roomId": "MANUFACTURE",
+        "charInstIds": [-1],
+        "completeConstructTime": -1,
+    }
+    save_user(uid, user)
+    response = client.post(
+        f"{client.base_url}/building/changeManufactureSolution",
+        headers=login["headers"],
+        json={"roomSlotId": slot_id, "targetFormulaId": "1", "solutionCount": 1},
+        timeout=20,
+    ).json()
+    assert response["result"] == 0, response
+    node = load_user(uid)["building"]["rooms"]["MANUFACTURE"][slot_id]
+    assert node["state"] == 1
+    assert node["formulaId"] == "1"
+    assert node["buff"]["speed"] >= 0
+
+
 def test_shop_purchase_limit_returns_remaining_and_persists(client, login, test_account):
     uid = test_account["uid"]
     user = load_user(uid)
