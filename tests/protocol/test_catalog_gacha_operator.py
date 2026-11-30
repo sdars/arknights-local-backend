@@ -265,7 +265,9 @@ def test_building_sync_heals_stale_daily_reset(client, login, test_account):
         json={},
         timeout=20,
     ).json()
-    assert second["playerDataDelta"]["modified"] == {}
+    modified = second["playerDataDelta"]["modified"]
+    assert modified["building"]["rooms"]
+    assert modified["event"]["building"] == healed
 
 
 def test_manufacture_plan_uses_neutral_speed_bonus(client, login, test_account):

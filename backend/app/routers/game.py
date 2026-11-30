@@ -18,6 +18,7 @@ from ..services import (
 )
 from ..shop_fixtures import shop_response, skin_good_list as load_skin_goods
 from .. import (
+    building_sim,
     battles,
     checkin as checkin_service,
     equipment as equipment_state,
@@ -2503,20 +2504,23 @@ async def building_sync(request: Request):
             reset_ts,
             event["building"],
         )
-    previous = player_sync.load_snapshot(account["id"])
-    baseline = previous if isinstance(previous, dict) else copy.deepcopy(user)
-    delta = player_delta.compute_delta(
-        {
-            "building": baseline.get("building"),
-            "event": {"building": (baseline.get("event") or {}).get("building")},
+    ticked = building_sim.tick_building(user, now)
+    # The client's player-data delta applier only treats ``building`` as a
+    # whole object: nested room/room-slot diffs are not merged.  Send the
+    # complete building block on every sync (the reference server does the
+    # same) so trading orders, meeting stock and buff speeds actually reach
+    # the rendered model.
+    building = user.get("building") or {}
+    modified = {
+        "building": {
+            key: building.get(key)
+            for key in ("rooms", "roomSlots", "status", "chars", "assist")
+            if key in building
         },
-        {
-            "building": user.get("building"),
-            "event": {"building": event.get("building")},
-        },
-    )
-    if healed:
-        delta.setdefault("modified", {}).setdefault("event", {})["building"] = event["building"]
+        "event": {"building": event.get("building")},
+    }
+    delta = {"modified": modified, "deleted": {}}
+    if healed or ticked:
         save_player(account, user)
     else:
         with connect() as conn:
