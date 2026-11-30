@@ -20,6 +20,9 @@ TRADING_BASE_SECONDS = 3600.0
 CLUE_EXCHANGE_POINTS = 7200000.0
 CLUE_FACTIONS = ("RHINE", "PENGUIN", "BLACKSTEEL", "URSUS", "GLASGOW", "KJERAG")
 LABOR_POINT_PER_DRONE = 360.0
+HIRE_REFRESH_POINT = 4320000.0
+CHAR_AP_MAX = 8640000
+CHAR_AP_PER_SECOND = 360000.0 / 3600.0
 
 
 def _table() -> dict:
@@ -76,6 +79,139 @@ def tick_building(user: dict, now: int | None = None) -> bool:
     dirty = _tick_labor(building, moment)
     dirty |= _tick_trading(building, moment)
     dirty |= _tick_meeting(user, building, moment)
+    dirty |= _tick_hire(building, moment)
+    dirty |= _tick_training(building, moment)
+    dirty |= _tick_chars_ap(building, moment)
+    return dirty
+
+
+def _tick_hire(building: dict, now: int) -> bool:
+    hire = _as_dict(_as_dict(building.get("rooms")).get("HIRE"))
+    slots = _as_dict(building.get("roomSlots"))
+    dirty = False
+    for slot_id, node in list(hire.items()):
+        if not isinstance(node, dict):
+            continue
+        slot = _as_dict(slots.get(slot_id))
+        level = max(1, _as_int(slot.get("level"), 1))
+        cap = 3 if level >= 3 else (2 if level >= 2 else 1)
+        last = _as_int(node.get("lastUpdateTime"), 0)
+        if last <= 0 or last > now:
+            node["lastUpdateTime"] = now
+            dirty = True
+            continue
+        speed = _as_num(node.get("speed"), 100.0)
+        if speed <= 0:
+            speed = 100.0
+        points = _as_num(node.get("processPoint"), 0.0) + (now - last) * speed
+        count = _as_int(node.get("refreshCount"), 0)
+        while points >= HIRE_REFRESH_POINT and count < cap:
+            points -= HIRE_REFRESH_POINT
+            count += 1
+        if points >= HIRE_REFRESH_POINT:
+            points = HIRE_REFRESH_POINT
+        if count != _as_int(node.get("refreshCount"), 0):
+            node["refreshCount"] = count
+            dirty = True
+        if int(points) != _as_int(node.get("processPoint"), 0):
+            node["processPoint"] = int(points)
+            dirty = True
+        node["lastUpdateTime"] = now
+    return dirty
+
+
+def _tick_training(building: dict, now: int) -> bool:
+    training = _as_dict(_as_dict(building.get("rooms")).get("TRAINING"))
+    dirty = False
+    for node in training.values():
+        if not isinstance(node, dict):
+            continue
+        trainee = _as_dict(node.get("trainee"))
+        if _as_int(trainee.get("state"), 0) != 1:
+            continue
+        last = _as_int(node.get("lastUpdateTime"), 0)
+        if last <= 0 or last > now:
+            node["lastUpdateTime"] = now
+            dirty = True
+            continue
+        elapsed = min(600, max(0, now - last))
+        speed = max(0.01, _as_num(trainee.get("speed"), 1.0))
+        left = _as_num(trainee.get("processPoint"), 0.0) - elapsed * speed
+        node["lastUpdateTime"] = now
+        if left > 0:
+            trainee["processPoint"] = int(round(left))
+        else:
+            trainee["processPoint"] = 0
+            trainee["state"] = 3
+            node["state"] = 0
+        dirty = True
+    return dirty
+
+
+def _dorm_recover(comfort: int, level: int) -> float:
+    phases = _as_list(_as_dict(_table().get("dormData")).get("phases"))
+    base = 160.0
+    if phases:
+        index = max(0, min(len(phases) - 1, level - 1))
+        base = _as_num(_as_dict(phases[index]).get("manpowerRecover"), 160.0)
+    return base + comfort / 25.0
+
+
+def _tick_chars_ap(building: dict, now: int) -> bool:
+    chars = _as_dict(building.get("chars"))
+    if not chars:
+        return False
+    slots = _as_dict(building.get("roomSlots"))
+    rooms = _as_dict(building.get("rooms"))
+    dirty = False
+    for char in chars.values():
+        if not isinstance(char, dict):
+            continue
+        last = _as_int(char.get("lastApAddTime"), 0)
+        if last <= 0 or last > now:
+            char["lastApAddTime"] = now
+            dirty = True
+            continue
+        elapsed = min(600, max(0, now - last))
+        if elapsed <= 0:
+            continue
+        slot_id = str(char.get("roomSlotId") or "")
+        room_type = ""
+        level = 1
+        node = {}
+        slot = _as_dict(slots.get(slot_id)) if slot_id else {}
+        if slot:
+            room_type = str(slot.get("roomId") or "")
+            level = max(1, _as_int(slot.get("level"), 1))
+            node = _as_dict(_as_dict(rooms.get(room_type)).get(slot_id))
+        if room_type == "DORMITORY":
+            rate = _dorm_recover(_as_int(node.get("comfort"), 0), level)
+        elif room_type in ("MANUFACTURE", "TRADING") and _as_int(node.get("state"), 0) != 1:
+            rate = 0.0
+        elif room_type:
+            rate = -CHAR_AP_PER_SECOND
+        else:
+            rate = 0.0
+        ap = _as_int(char.get("ap"), CHAR_AP_MAX)
+        if rate == 0:
+            if ap != CHAR_AP_MAX and room_type != "DORMITORY":
+                char["lastApAddTime"] = now
+                continue
+            char["lastApAddTime"] = now
+            continue
+        delta = int(abs(elapsed * rate))
+        if delta <= 0:
+            char["lastApAddTime"] = now
+            continue
+        if rate < 0:
+            new_ap = max(0, ap - delta)
+            char["workTime"] = _as_int(char.get("workTime"), 0) + elapsed
+        else:
+            new_ap = min(CHAR_AP_MAX, ap + delta)
+        char["ap"] = new_ap
+        char["changeScale"] = 1 if new_ap < CHAR_AP_MAX else 0
+        char["lastApAddTime"] = now
+        dirty = True
     return dirty
 
 
