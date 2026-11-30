@@ -73,7 +73,7 @@ if [[ -n "$ADB_SERIAL" ]]; then
     echo "FAIL device 443 -> 8444 forward"
     fail=1
   fi
-  if adb -s "$ADB_SERIAL" shell 'grep -q "^127.0.0.1 as.hypergryph.com$" /system/etc/hosts' >/dev/null 2>&1; then
+  if adb -s "$ADB_SERIAL" shell 'grep -Eq "^127[.]0[.]0[.]1[[:space:]]+as[.]hypergryph[.]com([[:space:]]|$)" /system/etc/hosts' >/dev/null 2>&1; then
     echo "OK   device hosts mapping"
   else
     echo "FAIL device hosts mapping"
