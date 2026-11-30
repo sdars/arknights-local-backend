@@ -37,6 +37,7 @@
   <a href="#inventory">库存</a>
   <a href="#assets">皮肤 / 头像</a>
   <a href="#operators">干员</a>
+  <a href="#building">基建</a>
   <a href="#battle-generator">对局生成</a>
   <a href="#squads">编队</a>
   <a href="#mail">邮件</a>
@@ -253,6 +254,70 @@
       </table>
       </div>
     </div>
+  </div>
+</section>
+
+<section class="panel" id="building">
+  <div class="panel-head"><h2>基建</h2><span class="muted">{{ building_rows|length }} 个房间 · 无人机 {{ building_labor.get('value', 0) }}/{{ building_labor.get('maxValue', 0) }}</span></div>
+  <form class="inline-form" method="post" action="/admin/accounts/{{ account.uid }}/building">
+    <input type="hidden" name="action" value="set_labor">
+    <label>无人机当前<input type="number" name="value" min="0" value="{{ building_labor.get('value', 0) }}"></label>
+    <label>无人机上限<input type="number" name="maxValue" min="0" value="{{ building_labor.get('maxValue', 0) }}"></label>
+    <button class="primary" type="submit">保存无人机</button>
+  </form>
+  <div class="actions" style="margin:10px 0">
+    <form method="post" action="/admin/accounts/{{ account.uid }}/building">
+      <input type="hidden" name="action" value="reset_daily">
+      <button type="submit">推进每日重置到下一个 04:00</button>
+    </form>
+    <form method="post" action="/admin/accounts/{{ account.uid }}/building">
+      <input type="hidden" name="action" value="repair_layout">
+      <button type="submit">从模板补齐房间槽位</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>房间</th><th>等级</th><th>状态</th><th>进驻干员</th><th>产出 / 订单</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for row in building_rows %}
+        <tr>
+          <td><strong>{{ row.roomName }}</strong><div class="mono muted">{{ row.slotId }}</div></td>
+          <td>Lv.{{ row.level }}</td>
+          <td>{% if row.state == 2 %}已建成{% elif row.state == 1 %}建造中{% else %}空置{% endif %}</td>
+          <td>{{ row.chars|join('、') if row.chars else '—' }}</td>
+          <td>
+            {% if row.roomId == 'MANUFACTURE' %}{{ row.output }}/{{ row.capacity }} · 配方 {{ row.formulaId }}{% elif row.roomId == 'TRADING' %}{{ row.orders }} 单 · {{ row.strategy }}{% elif row.roomId == 'DORMITORY' %}氛围 {{ row.comfort }}{% else %}—{% endif %}
+          </td>
+          <td>
+            <form class="inline-form" method="post" action="/admin/accounts/{{ account.uid }}/building">
+              <input type="hidden" name="action" value="set_room_level">
+              <input type="hidden" name="slotId" value="{{ row.slotId }}">
+              <input type="number" name="level" min="1" max="9" value="{{ row.level }}" style="width:70px">
+              <button type="submit">改等级</button>
+            </form>
+            <form class="inline-form" method="post" action="/admin/accounts/{{ account.uid }}/building">
+              <input type="hidden" name="action" value="assign_char">
+              <input type="hidden" name="slotId" value="{{ row.slotId }}">
+              <input name="instId" list="operator-inst-catalog" placeholder="干员实例" style="width:110px">
+              <button type="submit">进驻</button>
+            </form>
+            <form class="inline-form" method="post" action="/admin/accounts/{{ account.uid }}/building">
+              <input type="hidden" name="action" value="clear_room">
+              <input type="hidden" name="slotId" value="{{ row.slotId }}">
+              <button type="submit">清空</button>
+            </form>
+            {% if row.state == 1 %}
+            <form class="inline-form" method="post" action="/admin/accounts/{{ account.uid }}/building">
+              <input type="hidden" name="action" value="finish_room">
+              <input type="hidden" name="slotId" value="{{ row.slotId }}">
+              <button type="submit">结束倒计时</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
   </div>
 </section>
 

@@ -1095,6 +1095,61 @@ def _account_page_context(account):
             row["id"],
         )
     )
+    building = user.get("building") or {}
+    building_slots = building.get("roomSlots") or {}
+    building_rooms = building.get("rooms") or {}
+    building_defs = (game_data.excel("building_data.json") or {}).get("rooms") or {}
+    room_order = [
+        "CONTROL",
+        "POWER",
+        "MANUFACTURE",
+        "TRADING",
+        "DORMITORY",
+        "MEETING",
+        "HIRE",
+        "TRAINING",
+        "WORKSHOP",
+        "RECYCLE",
+        "PRIVATE",
+        "ELEVATOR",
+        "CORRIDOR",
+    ]
+    building_rows = []
+    for room_type in room_order:
+        matching = [
+            (str(slot_id), slot)
+            for slot_id, slot in building_slots.items()
+            if isinstance(slot, dict) and str(slot.get("roomId") or "") == room_type
+        ]
+        matching.sort(key=lambda item: _int(item[0].rsplit("_", 1)[-1], 9999))
+        for slot_id, slot in matching:
+            node = (building_rooms.get(room_type) or {}).get(slot_id) or {}
+            stationed = []
+            for inst_id in slot.get("charInstIds") or []:
+                inst = _int(inst_id, -1)
+                if inst <= 0:
+                    continue
+                char = (user.get("troop", {}).get("chars") or {}).get(str(inst)) or {}
+                meta = char_catalog.get(char.get("charId") or "") or {}
+                stationed.append(meta.get("name") or char.get("charId") or str(inst))
+            building_rows.append(
+                {
+                    "slotId": slot_id,
+                    "roomId": room_type,
+                    "roomName": (building_defs.get(room_type) or {}).get("name") or room_type,
+                    "level": _int(slot.get("level"), 0),
+                    "state": _int(slot.get("state"), 0),
+                    "completeConstructTime": _int(slot.get("completeConstructTime"), -1),
+                    "chars": stationed,
+                    "comfort": _int(node.get("comfort"), 0),
+                    "formulaId": str(node.get("formulaId") or ""),
+                    "strategy": str(node.get("strategy") or ""),
+                    "output": _int(node.get("outputSolutionCnt"), 0),
+                    "capacity": _int(node.get("capacity"), 0),
+                    "orders": len(node.get("stock") or []) if isinstance(node.get("stock"), list) else 0,
+                }
+            )
+    building_labor = ((building.get("status") or {}).get("labor") or {})
     return {
         "account": account,
         "user": user,
@@ -1113,6 +1168,9 @@ def _account_page_context(account):
         "orders": orders,
         "debt_rows": debt_rows,
         "mission_rows": mission_rows,
+        "building_rows": building_rows,
+        "building_labor": building_labor,
+        "building_event": (user.get("event") or {}).get("building"),
         "mainline_summary": battles.mainline_overview(user),
         "summary": {
             "inventory": len(inventory_rows),
@@ -1368,6 +1426,109 @@ async def account_edit(request: Request, uid: int):
     context["message"] = _take_flash(request)
     context["open_module_inst"] = str(request.query_params.get("module") or "")
     return templates.TemplateResponse(request, "account_edit.html", context)
+
+
+@router.post("/accounts/{uid}/building")
+async def account_building_action(request: Request, uid: int):
+    redirect = need_login(request)
+    if redirect:
+        return redirect
+    account = _account(uid)
+    if not account:
+        return RedirectResponse("/admin/accounts", status_code=303)
+    form = await request.form()
+    action = str(form.get("action") or "")
+    slot_id = str(form.get("slotId") or "")
+    user = _user(account)
+    building = user.setdefault("building", {})
+    slots = building.setdefault("roomSlots", {})
+    rooms = building.setdefault("rooms", {})
+    slot = slots.get(slot_id) if isinstance(slots, dict) else None
+    if action in ("set_room_level", "assign_char", "clear_room", "finish_room") and not isinstance(slot, dict):
+        _flash(request, f"未知房间槽位：{slot_id}")
+        return RedirectResponse(f"/admin/accounts/{uid}#building", status_code=303)
+    if action == "set_room_level":
+        level = min(max(1, _int(form.get("level"), 1)), 9)
+        room_id = str(slot.get("roomId") or "")
+        slot["level"] = level
+        slot["state"] = 2
+        slot["completeConstructTime"] = -1
+        slot.pop("targetLevel", None)
+        from .features_building_ops import _default_room_node
+
+        rooms.setdefault(room_id, {})[slot_id] = _default_room_node(room_id, level)
+        _flash(request, f"已将 {room_id} {slot_id} 设为 Lv{level}")
+    elif action == "finish_room":
+        slot["state"] = 2
+        slot["completeConstructTime"] = -1
+        slot.pop("targetLevel", None)
+        _flash(request, f"已结束 {slot_id} 的建造/升级倒计时")
+    elif action == "clear_room":
+        building_chars = building.setdefault("chars", {})
+        for inst_id in slot.get("charInstIds") or []:
+            inst = _int(inst_id, -1)
+            char = building_chars.get(str(inst)) if inst > 0 else None
+            if isinstance(char, dict):
+                char.update({"roomSlotId": "", "index": -1, "changeScale": 0})
+        slot["charInstIds"] = [-1] * len(slot.get("charInstIds") or [])
+        _flash(request, f"已清空 {slot_id} 的进驻干员")
+    elif action == "assign_char":
+        inst = _int(form.get("instId"), -1)
+        troop_chars = user.get("troop", {}).get("chars") or {}
+        if inst <= 0 or str(inst) not in troop_chars:
+            _flash(request, f"未知干员实例：{inst}")
+        else:
+            ids = [ _int(value, -1) for value in (slot.get("charInstIds") or []) ]
+            if not ids:
+                ids = [-1]
+            for index, value in enumerate(ids):
+                if value <= 0:
+                    ids[index] = inst
+                    break
+            else:
+                _flash(request, f"{slot_id} 已满员")
+                return RedirectResponse(f"/admin/accounts/{uid}#building", status_code=303)
+            slot["charInstIds"] = ids
+            building_chars = building.setdefault("chars", {})
+            char = building_chars.setdefault(str(inst), {})
+            char.update({"charId": str(troop_chars[str(inst)].get("charId") or ""), "roomSlotId": slot_id, "index": ids.index(inst), "changeScale": 0})
+            _flash(request, f"已将干员 {inst} 进驻 {slot_id}")
+    elif action == "set_labor":
+        labor = building.setdefault("status", {}).setdefault("labor", {})
+        value = max(0, _int(form.get("value"), _int(labor.get("value"), 0)))
+        maximum = max(value, _int(form.get("maxValue"), _int(labor.get("maxValue"), value)))
+        labor["value"] = value
+        labor["maxValue"] = maximum
+        labor["lastUpdateTime"] = int(time.time())
+        _flash(request, f"无人机已设为 {value}/{maximum}")
+    elif action == "reset_daily":
+        from ..services import next_building_reset_ts
+
+        event = user.setdefault("event", {})
+        event["building"] = next_building_reset_ts()
+        _flash(request, "基建每日重置时间已推进到下一个 04:00")
+    elif action == "repair_layout":
+        from ..services import player_template
+
+        template = (player_template().get("building") or {}).get("roomSlots") or {}
+        added = 0
+        for template_slot, raw in template.items():
+            if template_slot in slots:
+                continue
+            slots[template_slot] = json.loads(json.dumps(raw))
+            room_id = str(raw.get("roomId") or "")
+            if room_id:
+                from .features_building_ops import _default_room_node
+
+                rooms.setdefault(room_id, {})[template_slot] = _default_room_node(
+                    room_id, max(1, _int(raw.get("level"), 1))
+                )
+            added += 1
+        _flash(request, f"已从模板补齐 {added} 个房间槽位")
+    else:
+        _flash(request, f"未知基建操作：{action}")
+    _save_user(uid, user)
+    return RedirectResponse(f"/admin/accounts/{uid}#building", status_code=303)
 
 
 @router.post("/accounts/{uid}/update")
