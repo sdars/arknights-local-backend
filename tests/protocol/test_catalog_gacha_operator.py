@@ -296,6 +296,50 @@ def test_manufacture_plan_uses_neutral_speed_bonus(client, login, test_account):
     assert node["buff"]["speed"] >= 0
 
 
+def test_manufacture_settle_consumes_output(client, login, test_account):
+    """Collecting must clear outputSolutionCnt or it can be farmed forever."""
+    uid = test_account["uid"]
+    user = load_user(uid)
+    slot_id = "slot_test_mfg2"
+    user["building"]["roomSlots"][slot_id] = {
+        "level": 1,
+        "state": 2,
+        "roomId": "MANUFACTURE",
+        "charInstIds": [-1],
+        "completeConstructTime": -1,
+    }
+    user["building"].setdefault("rooms", {}).setdefault("MANUFACTURE", {})[slot_id] = {
+        "state": 0,
+        "formulaId": "1",
+        "outputSolutionCnt": 2,
+        "remainSolutionCnt": 0,
+        "capacity": 54,
+        "processPoint": 0,
+        "lastUpdateTime": int(time.time()) - 5,
+    }
+    save_user(uid, user)
+
+    first = client.post(
+        f"{client.base_url}/building/settleManufacture",
+        headers=login["headers"],
+        json={"roomSlotIdList": [slot_id]},
+        timeout=20,
+    ).json()
+    assert first["result"] == 0, first
+    assert first["items"][0]["count"] == 2
+    node = load_user(uid)["building"]["rooms"]["MANUFACTURE"][slot_id]
+    assert node["outputSolutionCnt"] == 0
+
+    second = client.post(
+        f"{client.base_url}/building/settleManufacture",
+        headers=login["headers"],
+        json={"roomSlotIdList": [slot_id]},
+        timeout=20,
+    ).json()
+    assert second["result"] == 0
+    assert second.get("items") == []
+
+
 def test_shop_purchase_limit_returns_remaining_and_persists(client, login, test_account):
     uid = test_account["uid"]
     user = load_user(uid)

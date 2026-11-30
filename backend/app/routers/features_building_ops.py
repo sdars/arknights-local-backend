@@ -1070,6 +1070,7 @@ async def building_settle_manufacture(request: Request):
         output = as_int(node.get("outputSolutionCnt"), 0)
         if output <= 0:
             continue
+        node["outputSolutionCnt"] = 0
         formula = as_dict(as_dict(_building_table().get("manufactFormulas")).get(str(node.get("formulaId") or "1")))
         item_id = str(formula.get("itemId") or "")
         per = max(1, as_int(formula.get("count"), 1))
