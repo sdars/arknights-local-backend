@@ -1066,7 +1066,13 @@ async def building_settle_manufacture(request: Request):
             continue
         slot = _slot(building, slot_id)
         level = max(1, as_int(as_dict(slot).get("level"), 1))
-        _advance_manufacture(node, level, now)
+        stationed = [value for value in as_list(as_dict(slot).get("charInstIds")) if as_int(value, -1) > 0]
+        if stationed:
+            _advance_manufacture(node, level, now)
+        else:
+            # No operators: the line is paused; keep the collected output.
+            node["state"] = 0
+            node["lastUpdateTime"] = now
         output = as_int(node.get("outputSolutionCnt"), 0)
         if output <= 0:
             continue

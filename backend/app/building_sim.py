@@ -171,6 +171,20 @@ def _advance_trading(node: dict, level: int, now: int, char_inst_ids: list) -> b
         stock = []
         node["stock"] = stock
         dirty = True
+    on_duty = any(_as_int(value, -1) > 0 for value in char_inst_ids)
+    if not on_duty:
+        # No stationed operators: the client shows 进驻干员以获取订单 and the
+        # room must not accrue orders.
+        dirty |= _set_state(node, 0)
+        if node.pop("next", None) is not None:
+            dirty = True
+        if node.pop("display", None) is not None:
+            dirty = True
+        if _as_int(node.get("completeWorkTime"), 0) != 0:
+            node["completeWorkTime"] = 0
+            dirty = True
+        node["lastUpdateTime"] = now
+        return dirty
     if len(stock) >= limit:
         dirty |= _set_state(node, 0)
         if node.pop("next", None) is not None:
